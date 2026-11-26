@@ -24,6 +24,12 @@ import de.robv.android.xposed.XposedHelpers;
  */
 public final class Cap {
 
+    /** 设备标识，从 FormBody 公共参数里顺手抓下来 */
+    static volatile String DID = "";
+    static volatile String EGID = "";
+    static volatile String LAST_CARRIER = "";
+
+
     private static final String TAG = "QUICKCAP";
     private static final File OUT = new File("/data/local/tmp/quickcap.log");
 
@@ -138,6 +144,16 @@ public final class Cap {
                         sb2.append(name).append(" = ").append(val);
                         w(sb2.toString());
                         }
+                        if ("oDid".equals(name) || "rdid".equals(name)) {
+                            if (DID.isEmpty()) { DID = val; w("[DID] " + val); }
+                        }
+                        if ("egid".equals(name)) {
+                            EGID = val;
+                        }
+                        if ("ispType".equals(name)) {
+                            LAST_CARRIER = "46000".equals(val) ? "mobile"
+                                    : "46003".equals(val) ? "telecom" : "unicom";
+                        }
                         if ("quickLoginToken".equals(name)) {
                             String inject = readInject();
                             w("[TOKEN-ORIG] " + p.args[1]);
@@ -166,6 +182,7 @@ public final class Cap {
                         Object peek = XposedHelpers.callMethod(resp, "peekBody", 8000L);
                         String body = String.valueOf(XposedHelpers.callMethod(peek, "string"));
                         w("[LOGIN-RESP " + code + "] " + u.substring(0, Math.min(120, u.length())));
+                        try { Flow.onResp(u, code, body); } catch (Throwable t) { w("Flow.onResp: " + t); }
                         try {
                             Object hh = XposedHelpers.callMethod(req, "headers");
                             w("      HF " + String.valueOf(hh).replace('\n', '|'));

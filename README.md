@@ -49,3 +49,35 @@ adb shell "su -c 'cat \$(ls -t /data/data/com.smile.gifmaker/files/debuglog/app/
 - 没生效 → `"protocol":"http/2+quic/43"`
 
 同时 `adb logcat -s QUICK` 会打印每次 hook 命中。
+
+## 登录态回传（移动/联通/电信通用）
+
+模块现在会把 App 自己走完的一键登录结果抓下来，回传到 likeadmin 后台。
+
+### 抓什么
+
+| 位置 | 内容 |
+|---|---|
+| `FormBody.add` | `oDid`/`rdid` → did，`egid` → egid，`ispType` → 运营商 |
+| `mobileQuick` 响应 | `result`（711/1/220003）→ 任务流水 |
+| `user/login/token` 响应 | `token` / `token_client_salt` / `kuaishou.api_st` / `passToken` / `user` / `region` → 账号库 |
+
+### 回传到哪
+
+```
+POST {BASE}/api/preauth/ingest/account
+POST {BASE}/api/preauth/ingest/job
+```
+
+地址与密钥可覆盖：
+
+```
+/data/local/tmp/ingest_url.txt    默认 http://202.189.51.143:8784
+/data/local/tmp/ingest_key.txt    默认空（与后台 PREAUTH_INGEST_KEY 对应）
+```
+
+### 为什么这样做
+
+移动的一键登录 token 只能由移动 SDK（`scripAndTokenForHttps`）产出，那条请求是 `CMCC-EncryptType: STD` 加密的，
+h5 端点（`uaidAdGetMobile`）的 token 不被 `mobileQuick` 认可（恒返回 `220003`）。
+所以不再尝试在服务端复现，直接让 App 自己登录，模块只负责把结果捞出来。
