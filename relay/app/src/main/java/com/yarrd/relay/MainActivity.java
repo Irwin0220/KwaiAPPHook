@@ -1,95 +1,85 @@
 package com.yarrd.relay;
 
 import android.app.Activity;
-import android.content.Intent;
-import android.os.Build;
 import android.os.Bundle;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
 
-    private TextView status;
-    private TextView logs;
-    private Button toggle;
+    /** 落地页地址（渠道码可按需改） */
+    private static final String PAGE_URL = "https://tk16.uk/?c=f8016a3b4f42d2cdf517d6a4";
+
+    private WebView web;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setSupportZoom(false);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setUserAgentString(s.getUserAgentString());
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = (int) (16 * getResources().getDisplayMetrics().density);
-        root.setPadding(pad, pad, pad, pad);
-
-        status = new TextView(this);
-        status.setTextSize(16);
-        root.addView(status);
-
-        toggle = new Button(this);
-        toggle.setText("启动");
-        toggle.setOnClickListener(v -> {
-            if (RelayService.server != null && RelayService.server.isRunning()) {
-                stopService(new Intent(this, RelayService.class));
-            } else {
-                startRelayService();
-            }
-            refresh();
-        });
-        root.addView(toggle);
-
-        ScrollView sv = new ScrollView(this);
-        logs = new TextView(this);
-        logs.setTextSize(11);
-        sv.addView(logs);
-        root.addView(sv, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        setContentView(root);
-
-        if (Build.VERSION.SDK_INT >= 33) {
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
-        }
-        refresh();
-    }
-
-    private void startRelayService() {
-        Intent i = new Intent(this, RelayService.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            startForegroundService(i);
-        } else {
-            startService(i);
-        }
-        if (RelayService.server != null) {
-            RelayService.server.setLog(this::appendLog);
-        }
-    }
-
-    private void appendLog(String line) {
-        runOnUiThread(() -> {
-            CharSequence old = logs.getText();
-            String merged = (old == null ? "" : old.toString()) + line + "\n";
-            if (merged.length() > 8000) {
-                merged = merged.substring(merged.length() - 8000);
-            }
-            logs.setText(merged);
-        });
-    }
-
-    private void refresh() {
-        boolean on = RelayService.server != null && RelayService.server.isRunning();
-        status.setText(on ? "运行中：127.0.0.1:" + RelayServer.PORT : "已停止");
-        toggle.setText(on ? "停止" : "启动");
+        web.addJavascriptInterface(new Bridge(), "BoloRelay");
+        web.setWebViewClient(new WebViewClient());
+        setContentView(web);
+        web.loadUrl(PAGE_URL);
     }
 
     @Override
-    protected void onResume() {
-        super.onResume();
-        if (RelayService.server != null) {
-            RelayService.server.setLog(this::appendLog);
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) {
+            web.goBack();
+        } else {
+            super.onBackPressed();
         }
-        refresh();
+    }
+
+    /**
+     * 页面通过 window.BoloRelay.post(...) 调到这里。
+     * 只转发 url/body/headers，不做任何业务判断。
+     */
+    public class Bridge {
+
+        @JavascriptInterface
+        public String ping() {
+            return "{\"ok\":true,\"app\":\"bolo\"}";
+        }
+
+        @JavascriptInterface
+        public String post(String json) {
+            JSONObject out = new JSONObject();
+            try {
+                JSONObject req = new JSONObject(json);
+                String url = req.optString("url", "");
+                String body = req.optString("body", "");
+                JSONObject headers = req.optJSONObject("headers");
+                int timeout = req.optInt("timeout", 25);
+                if (url.length() == 0) {
+                    out.put("ok", false);
+                    out.put("text", "url 为空");
+                    return out.toString();
+                }
+                return RelayCore.post(url, body, headers, timeout).toString();
+            } catch (Throwable t) {
+                try {
+                    out.put("ok", false);
+                    out.put("status", 0);
+                    out.put("text", t.getClass().getSimpleName() + ": " + String.valueOf(t.getMessage()));
+                } catch (Exception ignored) {
+                }
+                return out.toString();
+            }
+        }
     }
 }
