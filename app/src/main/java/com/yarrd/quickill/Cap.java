@@ -163,6 +163,33 @@ public final class Cap {
             w("hook okhttp build ok");
         } catch (Throwable t) { w("hook okhttp failed: " + t); }
 
+        // ③c 抓 __NStokensig 的输入 = sig(32hex) + salt  → 直接拿到 api_client_salt
+        try {
+            Class<?> md = XposedHelpers.findClass("java.security.MessageDigest", cl);
+            XposedBridge.hookAllMethods(md, "update", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (p.args == null || p.args.length < 1) return;
+                        Object a0 = p.args[0];
+                        if (!(a0 instanceof byte[])) return;
+                        byte[] b = (byte[]) a0;
+                        // sig(32) + salt(N)，N 一般 8~64
+                        if (b.length < 40 || b.length > 96) return;
+                        String s = new String(b, "UTF-8");
+                        // 必须是 32 位小写 hex 开头
+                        if (s.length() < 40) return;
+                        for (int i = 0; i < 32; i++) {
+                            char c = s.charAt(i);
+                            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return;
+                        }
+                        w("[SIGSALT] total=" + b.length + " sig=" + s.substring(0, 32)
+                                + " salt=" + s.substring(32));
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hook MessageDigest.update ok");
+        } catch (Throwable t) { w("hook MessageDigest failed: " + t); }
+
         // ③b 评论接口的响应体（proceed 后 peekBody，不影响 App）
         try {
             Class<?> chain = XposedHelpers.findClass("okhttp3.internal.http.RealInterceptorChain", cl);
