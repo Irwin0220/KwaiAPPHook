@@ -27,7 +27,6 @@ public final class Cap {
     /** 设备标识，从 FormBody 公共参数里顺手抓下来 */
     static volatile String DID = "";
     static volatile String EGID = "";
-    static volatile String LAST_CARRIER = "";
 
 
     private static final String TAG = "QUICKCAP";
@@ -36,6 +35,51 @@ public final class Cap {
     public static synchronized void w(String s) {
         Log.i(TAG, s);
         try (FileWriter fw = new FileWriter(OUT, true)) { fw.write(s); fw.write("\n"); } catch (Throwable ignored) {}
+    }
+
+    /** true = 记录全部接口；false = 只记评论相关（默认，避免日志膨胀） */
+    static final boolean CAP_ALL = false;
+
+    /** 评论相关 URL 判定 */
+    static boolean isComment(String u) {
+        if (u == null) return false;
+        String l = u.toLowerCase();
+        return l.contains("/comment")
+                || l.contains("comment/list")
+                || l.contains("photo/comment")
+                || l.contains("/reply")
+                || l.contains("comment/photo");
+    }
+
+    /**
+     * 读 okhttp RequestBody 内容。
+     * 优先用 FormBody 的公开 API（name/value），比 okio.Buffer 稳——
+     * 快手里 okio.Buffer 往往在另一个 ClassLoader，取不到。
+     */
+    static String bodyToStr(Object body) {
+        // ① FormBody：size() / name(i) / value(i)
+        try {
+            Object sz = XposedHelpers.callMethod(body, "size");
+            if (sz instanceof Integer) {
+                int n = (Integer) sz;
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < n; i++) {
+                    Object nm = XposedHelpers.callMethod(body, "name", i);
+                    Object vl = XposedHelpers.callMethod(body, "value", i);
+                    if (i > 0) sb.append('&');
+                    sb.append(nm).append('=').append(vl);
+                }
+                if (sb.length() > 0) return sb.toString();
+            }
+        } catch (Throwable ignored) {}
+        // ② 兜底：okio.Buffer（用 body 自己的 ClassLoader）
+        try {
+            Class<?> bufCls = XposedHelpers.findClass("okio.Buffer", body.getClass().getClassLoader());
+            Object buf = bufCls.getDeclaredConstructor().newInstance();
+            XposedHelpers.callMethod(body, "writeTo", buf);
+            return String.valueOf(XposedHelpers.callMethod(buf, "readUtf8"));
+        } catch (Throwable ignored) {}
+        return body.toString();
     }
 
     public static void install(ClassLoader cl) {
@@ -75,7 +119,9 @@ public final class Cap {
             w("hook HttpURLConnection ok");
         } catch (Throwable t) { w("hook HttpURLConnection failed: " + t); }
 
-        // ③ okhttp（App 自己的 API 请求，主要看 POST body）
+        // ③ okhttp（App 自己的 API 请求）
+        //    评论接口全量记录（URL + 头 + FormBody 参数 + 响应体）
+        //    其它接口默认不记，避免日志膨胀到 64MB
         try {
             Class<?> b = XposedHelpers.findClass("okhttp3.Request$Builder", cl);
             XposedBridge.hookAllMethods(b, "build", new XC_MethodHook() {
@@ -83,21 +129,40 @@ public final class Cap {
                     try {
                         Object req = p.getResult();
                         String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
+                        if (!isComment(u) && !CAP_ALL) return;
                         w("[OKREQ] " + u);
                         try {
                             Object hh = XposedHelpers.callMethod(req, "headers");
                             w("      H " + String.valueOf(hh).replace('\n', '|'));
                         } catch (Throwable ignored) {}
                         Object body = XposedHelpers.callMethod(req, "body");
-                        if (body != null) {
-                            Object s = body.toString();
-                            w("      B " + s);
-                        }
+                        if (body != null) w("      B " + bodyToStr(body));
                     } catch (Throwable ignored) {}
                 }
             });
             w("hook okhttp build ok");
         } catch (Throwable t) { w("hook okhttp failed: " + t); }
+
+        // ③b 评论接口的响应体（proceed 后 peekBody，不影响 App）
+        try {
+            Class<?> chain = XposedHelpers.findClass("okhttp3.internal.http.RealInterceptorChain", cl);
+            XposedBridge.hookAllMethods(chain, "proceed", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object resp = p.getResult();
+                        if (resp == null) return;
+                        Object req = XposedHelpers.callMethod(resp, "request");
+                        String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
+                        if (!isComment(u)) return;
+                        int code = (Integer) XposedHelpers.callMethod(resp, "code");
+                        w("[CMT-RESP " + code + "] " + u);
+                        Object peek = XposedHelpers.callMethod(resp, "peekBody", 300000L);
+                        w("      R " + String.valueOf(XposedHelpers.callMethod(peek, "string")));
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hook comment response ok");
+        } catch (Throwable t) { w("hook comment response failed: " + t); }
 
 
         // ⑤ 运营商 SDK（in DVA plugin dex）—— 抓 token 产出点
@@ -150,10 +215,6 @@ public final class Cap {
                         if ("egid".equals(name)) {
                             EGID = val;
                         }
-                        if ("ispType".equals(name)) {
-                            LAST_CARRIER = "46000".equals(val) ? "mobile"
-                                    : "46003".equals(val) ? "telecom" : "unicom";
-                        }
                         if ("quickLoginToken".equals(name)) {
                             String inject = readInject();
                             w("[TOKEN-ORIG] " + p.args[1]);
@@ -182,7 +243,6 @@ public final class Cap {
                         Object peek = XposedHelpers.callMethod(resp, "peekBody", 8000L);
                         String body = String.valueOf(XposedHelpers.callMethod(peek, "string"));
                         w("[LOGIN-RESP " + code + "] " + u.substring(0, Math.min(120, u.length())));
-                        try { Flow.onResp(u, code, body); } catch (Throwable t) { w("Flow.onResp: " + t); }
                         try {
                             Object hh = XposedHelpers.callMethod(req, "headers");
                             w("      HF " + String.valueOf(hh).replace('\n', '|'));

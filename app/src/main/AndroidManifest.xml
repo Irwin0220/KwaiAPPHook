@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 回传登录态到后台需要联网 -->
-    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="KA QUIC Killer" android:hasCode="true">
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="强制快手 Aegon 关闭 QUIC / 指定 host 回落 TCP" />
