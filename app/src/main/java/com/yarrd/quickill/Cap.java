@@ -163,6 +163,22 @@ public final class Cap {
             w("hook okhttp build ok");
         } catch (Throwable t) { w("hook okhttp failed: " + t); }
 
+        // ③d 抓 FragmentType.getType() —— 直接观测「作品/点赞/收藏」tab 对应的枚举值
+        try {
+            Class<?> ft = XposedHelpers.findClass(
+                    "com.yxcorp.gifshow.video.comment.fragment.FragmentType", cl);
+            XposedBridge.hookAllMethods(ft, "getType", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object r = p.getResult();
+                        String name = String.valueOf(p.thisObject);
+                        w("[FRAGTYPE] enum=" + name + " type=" + r);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hook FragmentType.getType ok");
+        } catch (Throwable t) { w("hook FragmentType failed: " + t); }
+
         // ③c 抓 __NStokensig 的输入 = sig(32hex) + salt  → 直接拿到 api_client_salt
         try {
             Class<?> md = XposedHelpers.findClass("java.security.MessageDigest", cl);
