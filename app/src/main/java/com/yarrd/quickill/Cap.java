@@ -37,7 +37,7 @@ public final class Cap {
         try (FileWriter fw = new FileWriter(OUT, true)) { fw.write(s); fw.write("\n"); } catch (Throwable ignored) {}
     }
 
-    /** true = 记录全部接口；false = 只记评论相关（默认，避免日志膨胀） */
+    /** true = 记录全部接口；false = 只记评论 + 鉴权相关（默认，避免日志膨胀） */
     static final boolean CAP_ALL = false;
 
     /** 评论相关 URL 判定 */
@@ -49,6 +49,26 @@ public final class Cap {
                 || l.contains("photo/comment")
                 || l.contains("/reply")
                 || l.contains("comment/photo");
+    }
+
+    /**
+     * 鉴权相关 URL 判定 —— 抓 api_client_salt（salt）的来源。
+     * 登录/刷新响应里含 kuaishou.api_client_salt，这是 token----salt----did----egid----api_st
+     * 里第二段 salt 的唯一来源。
+     */
+    static boolean isAuth(String u) {
+        if (u == null) return false;
+        String l = u.toLowerCase();
+        return l.contains("/user/login")
+                || l.contains("/user/refresh")
+                || l.contains("/user/authorize")
+                || l.contains("refreshtoken")
+                || l.contains("/passport/")
+                || l.contains("/user/token")
+                || l.contains("/n/user/")
+                || l.contains("/n/passport/")
+                || l.contains("client_salt")
+                || l.contains("/user/info");
     }
 
     /**
@@ -129,7 +149,7 @@ public final class Cap {
                     try {
                         Object req = p.getResult();
                         String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
-                        if (!isComment(u) && !CAP_ALL) return;
+                        if (!isComment(u) && !isAuth(u) && !CAP_ALL) return;
                         w("[OKREQ] " + u);
                         try {
                             Object hh = XposedHelpers.callMethod(req, "headers");
@@ -153,7 +173,7 @@ public final class Cap {
                         if (resp == null) return;
                         Object req = XposedHelpers.callMethod(resp, "request");
                         String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
-                        if (!isComment(u)) return;
+                        if (!isComment(u) && !isAuth(u)) return;
                         int code = (Integer) XposedHelpers.callMethod(resp, "code");
                         w("[CMT-RESP " + code + "] " + u);
                         Object peek = XposedHelpers.callMethod(resp, "peekBody", 300000L);
