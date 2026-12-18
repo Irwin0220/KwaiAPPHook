@@ -32,6 +32,91 @@ public final class Sdk {
         hookPlain(cl);
         hookEnvelope(cl);
         hookSender(cl);
+        hookTelecom(cl);
+    }
+
+    /**
+     * 电信 SDK（cn.com.chinatelecom.account）—— 全部逻辑在 libCtaApiLib.so，
+     * Java 层只有 Helper 的 native 转发。hook 这些 native 方法的入参/返回值，
+     * 就能拿到明文请求体和解密后的响应，不用逆 .so。
+     *
+     *   Helper.cepahsul(boolean)             -> 目标 URL
+     *   Helper.dnepah(ctx, s, s2, s3, j, z, z2, s4) -> 加密后的请求体
+     *   Helper.dnepmret(byte[], String)      -> 解密后的响应
+     *   Helper.dneulret(byte[])              -> 另一个解密入口
+     *   Helper.gscret(ctx, String)           -> 会话/设备标识
+     */
+    private static void hookTelecom(ClassLoader cl) {
+        final String HELPER = "cn.com.chinatelecom.account.api.Helper";
+        try {
+            Class<?> h = XposedHelpers.findClass(HELPER, cl);
+
+            XposedBridge.hookAllMethods(h, "cepahsul", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Cap.w("[CT-URL] " + String.valueOf(p.getResult()));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            XposedBridge.hookAllMethods(h, "dnepah", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        StringBuilder sb = new StringBuilder("[CT-BODY]");
+                        Object[] a = p.args;
+                        for (int i = 0; a != null && i < a.length; i++) {
+                            sb.append(" a").append(i).append("=").append(String.valueOf(a[i]));
+                        }
+                        sb.append(" => ").append(String.valueOf(p.getResult()));
+                        Cap.w(sb.toString());
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            XposedBridge.hookAllMethods(h, "dnepmret", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object r = p.getResult();
+                        String txt = (r instanceof byte[])
+                                ? new String((byte[]) r, "UTF-8") : String.valueOf(r);
+                        Cap.w("[CT-RESP] " + txt);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            XposedBridge.hookAllMethods(h, "dneulret", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object r = p.getResult();
+                        String txt = (r instanceof byte[])
+                                ? new String((byte[]) r, "UTF-8") : String.valueOf(r);
+                        Cap.w("[CT-DNEULRET] " + txt);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            XposedBridge.hookAllMethods(h, "gscret", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Cap.w("[CT-GSCRET] " + String.valueOf(p.getResult()));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            Cap.w("[SDK] hook telecom Helper ok");
+        } catch (Throwable t) {
+            Cap.w("[SDK] hook telecom failed: " + t);
+        }
     }
 
     /** 明文字段：c/b/h#b() 返回 JSONObject */
@@ -241,7 +326,12 @@ public final class Sdk {
 
     private static boolean isCmcc(Object conn) {
         String u = url(conn);
-        boolean hit = u != null && u.contains("cmpassport");
+        // 原来只认移动的 cmpassport；电信 SDK 走 open.e.189.cn / api-e189.21cn.com，
+        // 不放开这几个域名，电信的 URL / 请求头 / 请求体全都抓不到。
+        boolean hit = u != null && (u.contains("cmpassport")
+                || u.contains("189.cn")
+                || u.contains("21cn.com")
+                || u.contains("chinatelecom"));
         CMCC_WRITING.set(hit);
         return hit;
     }
