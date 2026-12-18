@@ -255,17 +255,21 @@ public final class Cap {
                         Object a0 = p.args[0];
                         if (!(a0 instanceof byte[])) return;
                         byte[] b = (byte[]) a0;
-                        // sig(32) + salt(N)，N 一般 8~64
-                        if (b.length < 40 || b.length > 96) return;
+                        // 记录所有 <=512 字节的可打印输入，用于反推各种 sign 算法
+                        // （电信 getOpenId 的 sign 是 40 位 SHA1，输入串不长）
+                        if (b.length < 8 || b.length > 512) return;
                         String s = new String(b, "UTF-8");
-                        // 必须是 32 位小写 hex 开头
-                        if (s.length() < 40) return;
-                        for (int i = 0; i < 32; i++) {
+                        // 必须是可打印 ASCII
+                        for (int i = 0; i < s.length(); i++) {
                             char c = s.charAt(i);
-                            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return;
+                            if (c < 0x20 || c > 0x7e) return;
                         }
-                        w("[SIGSALT] total=" + b.length + " sig=" + s.substring(0, 32)
-                                + " salt=" + s.substring(32));
+                        // 只关心含 sign 相关字段的串
+                        String l = s.toLowerCase();
+                        if (!(l.contains("clientid") || l.contains("clienttype")
+                                || l.contains("timestamp") || l.contains("kuaishou")
+                                || l.contains("state=") || l.contains("189"))) return;
+                        w("[SIGIN] len=" + b.length + " " + s);
                     } catch (Throwable ignored) {}
                 }
             });
