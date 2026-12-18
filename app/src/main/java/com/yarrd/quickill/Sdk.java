@@ -48,8 +48,45 @@ public final class Sdk {
      */
     private static void hookTelecom(ClassLoader cl) {
         final String HELPER = "cn.com.chinatelecom.account.api.Helper";
+        // 电信 SDK 在 DvaPlugin 插件里（login_gateway_plugin.apk），
+        // 是运行时独立加载的，主 classLoader 找不到。
+        // 所以这里 hook ClassLoader.loadClass，等它真的被加载时再挂 Helper。
         try {
-            Class<?> h = XposedHelpers.findClass(HELPER, cl);
+            // 只 hook loadClass(String, boolean) 这个两参重载，
+            // 且用 afterHookedMethod + 目标名过滤，避免重入和拖慢所有类加载。
+            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object a0 = p.args != null && p.args.length > 0 ? p.args[0] : null;
+                        if (!(a0 instanceof String) || !HELPER.equals(a0)) return;
+                        Object r = p.getResult();
+                        if (r instanceof Class) hookTelecomHelper((Class<?>) r);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+            // 插件可能已经加载过，先主动试一次
+            try {
+                Class<?> h0 = Class.forName(HELPER, false, cl);
+                if (h0 != null) hookTelecomHelper(h0);
+            } catch (Throwable ignored) {
+            }
+            Cap.w("[SDK] telecom lazy-hook installed");
+        } catch (Throwable t) {
+            Cap.w("[SDK] telecom lazy-hook failed: " + t);
+        }
+    }
+
+    private static volatile boolean CT_HOOKED = false;
+
+    private static void hookTelecomHelper(final Class<?> h) {
+        if (CT_HOOKED) return;
+        synchronized (Sdk.class) {
+            if (CT_HOOKED) return;
+        }
+        try {
+            Cap.w("[SDK] telecom Helper found, hooking: " + h.getClassLoader());
 
             XposedBridge.hookAllMethods(h, "cepahsul", new XC_MethodHook() {
                 @Override
@@ -113,8 +150,10 @@ public final class Sdk {
                 }
             });
 
+            CT_HOOKED = true;
             Cap.w("[SDK] hook telecom Helper ok");
         } catch (Throwable t) {
+            // 不置 CT_HOOKED，下次加载还能再试
             Cap.w("[SDK] hook telecom failed: " + t);
         }
     }
