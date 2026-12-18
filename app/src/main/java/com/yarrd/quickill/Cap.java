@@ -68,7 +68,21 @@ public final class Cap {
                 || l.contains("/n/user/")
                 || l.contains("/n/passport/")
                 || l.contains("client_salt")
-                || l.contains("/user/info");
+                || l.contains("/user/info")
+                // 运营商取号：电信 id6.me / open.e.189.cn / api-e189.21cn.com，
+                // 联通 enrichgw/wosms/nisportal，移动 cmpassport
+                || l.contains("189.cn")
+                || l.contains("21cn.com")
+                || l.contains("id6.me")
+                || l.contains("chinatelecom")
+                || l.contains("wosms")
+                || l.contains("enrichgw")
+                || l.contains("nisportal")
+                || l.contains("10010.com")
+                || l.contains("cmpassport")
+                || l.contains("/mobile/uaid")
+                || l.contains("mobilequick")
+                || l.contains("/login/token");
     }
 
     /**
@@ -102,8 +116,60 @@ public final class Cap {
         return body.toString();
     }
 
+    private static volatile boolean WIREFIRED = false;
+
+    /** 全局一次性：等插件 loader 里出现 okhttp/Cronet 类时再挂登录抓包 */
+    private static void watchLoadersOnce() {
+        if (WIREFIRED) return;
+        WIREFIRED = true;
+        try {
+            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        if (p.getResult() == null || p.getThrowable() != null) return;
+                        Class<?> k = (Class<?>) p.getResult();
+                        String n = k.getName();
+                        if ("okhttp3.Request$Builder".equals(n)) {
+                            XposedBridge.hookAllMethods(k, "build", new XC_MethodHook() {
+                                @Override protected void afterHookedMethod(MethodHookParam q) {
+                                    try {
+                                        Object req = q.getResult();
+                                        String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
+                                        if (u.contains("login/mobileQuick") || u.contains("login/token")) {
+                                            w("[NET-OK] " + u);
+                                            w("      H " + String.valueOf(XposedHelpers.callMethod(req, "headers")).replace('\n', '|'));
+                                            Object body = XposedHelpers.callMethod(req, "body");
+                                            if (body != null) w("      B " + bodyToStr(body));
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                        } else if ("aegon.chrome.net.impl.CronetUrlRequest".equals(n)) {
+                            XposedBridge.hookAllConstructors(k, new XC_MethodHook() {
+                                @Override protected void afterHookedMethod(MethodHookParam q) {
+                                    try {
+                                        for (Object a : q.args) {
+                                            if (a instanceof String) {
+                                                String s2 = (String) a;
+                                                if (s2.length() > 10 && (s2.contains("ksapisrv") || s2.contains("login")))
+                                                    w("[CRONET-URL] " + s2);
+                                            }
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                            });
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("watchLoadersOnce ok");
+        } catch (Throwable t) { w("watchLoadersOnce failed: " + t); }
+    }
+
     public static void install(ClassLoader cl) {
+        MAIN_CL = cl;
         w("=== Cap(minimal) installed ===");
+        watchLoadersOnce();
 
         // ① 框架层：所有 URLConnection 都从 URL.openConnection 走
         try {
@@ -242,6 +308,7 @@ public final class Cap {
                                 ClassLoader loader = (ClassLoader) p.thisObject;
                                 w("[CL] " + loader.getClass().getSimpleName());
                                 hookSdk(loader);
+                                hookNet(loader);
                             } catch (Throwable ignored) {}
                         }
                     });
@@ -408,6 +475,59 @@ public final class Cap {
             });
             w("hook Cronet.start ok");
         } catch (Throwable t) { w("hook Cronet failed: " + t); }
+    }
+
+    private static volatile ClassLoader MAIN_CL = null;
+    private static final java.util.Set<String> NET_HOOKED = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
+
+    /**
+     * 对任意 ClassLoader 挂一份网络抓取（插件 loader 里的 okhttp / Cronet 与主 loader 不是同一个类）。
+     * 只关心登录接口：mobileQuick / login/token。
+     */
+    private static void hookNet(final ClassLoader cl) {
+        if (cl == null) return;
+        final String key = String.valueOf(System.identityHashCode(cl));
+        if (!NET_HOOKED.add(key)) return;
+        String tag = cl.getClass().getSimpleName();
+        try {
+            Class<?> b = XposedHelpers.findClass("okhttp3.Request$Builder", cl);
+            XposedBridge.hookAllMethods(b, "build", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        Object req = p.getResult();
+                        String u = String.valueOf(XposedHelpers.callMethod(req, "url"));
+                        if (u.contains("login/mobileQuick") || u.contains("login/token")) {
+                            w("[NET-OK] " + u);
+                            w("      H " + String.valueOf(XposedHelpers.callMethod(req, "headers")).replace('\n', '|'));
+                            Object body = XposedHelpers.callMethod(req, "body");
+                            if (body != null) w("      B " + bodyToStr(body));
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hookNet okhttp ok " + tag);
+        } catch (Throwable t) { w("hookNet okhttp none " + tag); }
+        try {
+            Class<?> c = XposedHelpers.findClass("aegon.chrome.net.impl.CronetUrlRequest", cl);
+            XposedBridge.hookAllConstructors(c, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam p) {
+                    try {
+                        for (Object a : p.args) {
+                            if (a instanceof String) {
+                                String s2 = (String) a;
+                                if (s2.length() > 10 && (s2.contains("ksapisrv") || s2.contains("login")))
+                                    w("[CRONET-URL] " + s2);
+                            }
+                        }
+                        Object lv = XposedHelpers.getObjectField(p.thisObject, "l");
+                        if (lv instanceof String && ((String) lv).length() > 10)
+                            w("[CRONET-L] " + lv);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hookNet cronet ok " + tag);
+        } catch (Throwable t) { w("hookNet cronet none " + tag); }
+
     }
 
     private static final java.util.Set<String> SDK_HOOKED = java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
