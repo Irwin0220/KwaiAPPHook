@@ -33,6 +33,58 @@ public final class Sdk {
         hookEnvelope(cl);
         hookSender(cl);
         hookTelecom(cl);
+        hookLoginChain(cl);
+    }
+
+    /**
+     * 一键登录失败定位：只看结果，不做任何修改。
+     *  ekm.q.a(z, obj, msg)   —— z=false 就是降级，msg 说明原因
+     *  o.g(ctx)               —— 一键登录总开关
+     *  o.h(ctx, params)       —— 环境检查（SIM/流量/系统版本）
+     *  k.y(ctx, cb, params)   —— 入口
+     */
+    private static void hookLoginChain(final ClassLoader cl) {
+        // ① ekm.q#a(boolean, Object, String)
+        try {
+            Class<?> q = XposedHelpers.findClass("ekm.q", cl);
+            XposedBridge.hookAllMethods(q, "a", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam m) {
+                    try {
+                        if (m.args == null || m.args.length < 3) return;
+                        w("[CT-RESULT] z=" + m.args[0] + " msg=" + m.args[2]
+                          + " obj=" + (m.args[1] == null ? "null" : m.args[1].getClass().getSimpleName()));
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hook ekm.q#a ok");
+        } catch (Throwable t) { w("hook ekm.q#a failed: " + t); }
+
+        // ② o.g / o.h
+        try {
+            Class<?> o = XposedHelpers.findClass("com.yxcorp.login.userlogin.utils.o", cl);
+            XposedBridge.hookAllMethods(o, "g", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam m) {
+                    w("[CT-SWITCH] o.g = " + m.getResult());
+                }
+            });
+            XposedBridge.hookAllMethods(o, "h", new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam m) {
+                    w("[CT-ENV] o.h = " + m.getResult());
+                }
+            });
+            w("hook o.g/o.h ok");
+        } catch (Throwable t) { w("hook o.g/o.h failed: " + t); }
+
+        // ③ k.y 入口
+        try {
+            Class<?> k = XposedHelpers.findClass("com.yxcorp.login.userlogin.utils.k", cl);
+            XposedBridge.hookAllMethods(k, "y", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam m) {
+                    w("[CT-ENTRY] k.y called");
+                }
+            });
+            w("hook k.y ok");
+        } catch (Throwable t) { w("hook k.y failed: " + t); }
     }
 
     /**
