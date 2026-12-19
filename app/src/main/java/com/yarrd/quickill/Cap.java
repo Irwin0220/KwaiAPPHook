@@ -203,6 +203,27 @@ public final class Cap {
             });
             w("hook okhttp resp ok");
         } catch (Throwable t) { w("hook okhttp resp failed: " + t); }
+
+        // ③ 只抓 getOpenId 的 sign 输入：MessageDigest 每次 update 都看一眼，
+        //    但只有输入里含 clientId=8237710421 才记录 —— 极低频，不影响 App。
+        try {
+            Class<?> md = Class.forName("java.security.MessageDigest");
+            XposedBridge.hookAllMethods(md, "update", new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam p) {
+                    try {
+                        if (p.args == null || p.args.length < 1) return;
+                        Object a0 = p.args[0];
+                        if (!(a0 instanceof byte[])) return;
+                        byte[] b = (byte[]) a0;
+                        if (b.length < 16 || b.length > 1024) return;
+                        String s = new String(b, "UTF-8");
+                        if (!s.contains("8237710421")) return;
+                        w("[CT-SIGNIN] len=" + b.length + " " + s);
+                    } catch (Throwable ignored) {}
+                }
+            });
+            w("hook MessageDigest(CT) ok");
+        } catch (Throwable t) { w("hook MessageDigest(CT) failed: " + t); }
     }
 
     private static volatile ClassLoader MAIN_CL = null;
