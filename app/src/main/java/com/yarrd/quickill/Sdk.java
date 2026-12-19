@@ -51,40 +51,40 @@ public final class Sdk {
                 @Override protected void afterHookedMethod(MethodHookParam m) {
                     try {
                         if (m.args == null || m.args.length < 3) return;
-                        w("[CT-RESULT] z=" + m.args[0] + " msg=" + m.args[2]
+                        Cap.w("[CT-RESULT] z=" + m.args[0] + " msg=" + m.args[2]
                           + " obj=" + (m.args[1] == null ? "null" : m.args[1].getClass().getSimpleName()));
                     } catch (Throwable ignored) {}
                 }
             });
-            w("hook ekm.q#a ok");
-        } catch (Throwable t) { w("hook ekm.q#a failed: " + t); }
+            Cap.w("hook ekm.q#a ok");
+        } catch (Throwable t) { Cap.w("hook ekm.q#a failed: " + t); }
 
         // ② o.g / o.h
         try {
             Class<?> o = XposedHelpers.findClass("com.yxcorp.login.userlogin.utils.o", cl);
             XposedBridge.hookAllMethods(o, "g", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam m) {
-                    w("[CT-SWITCH] o.g = " + m.getResult());
+                    Cap.w("[CT-SWITCH] o.g = " + m.getResult());
                 }
             });
             XposedBridge.hookAllMethods(o, "h", new XC_MethodHook() {
                 @Override protected void afterHookedMethod(MethodHookParam m) {
-                    w("[CT-ENV] o.h = " + m.getResult());
+                    Cap.w("[CT-ENV] o.h = " + m.getResult());
                 }
             });
-            w("hook o.g/o.h ok");
-        } catch (Throwable t) { w("hook o.g/o.h failed: " + t); }
+            Cap.w("hook o.g/o.h ok");
+        } catch (Throwable t) { Cap.w("hook o.g/o.h failed: " + t); }
 
         // ③ k.y 入口
         try {
             Class<?> k = XposedHelpers.findClass("com.yxcorp.login.userlogin.utils.k", cl);
             XposedBridge.hookAllMethods(k, "y", new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam m) {
-                    w("[CT-ENTRY] k.y called");
+                    Cap.w("[CT-ENTRY] k.y called");
                 }
             });
-            w("hook k.y ok");
-        } catch (Throwable t) { w("hook k.y failed: " + t); }
+            Cap.w("hook k.y ok");
+        } catch (Throwable t) { Cap.w("hook k.y failed: " + t); }
     }
 
     /**
