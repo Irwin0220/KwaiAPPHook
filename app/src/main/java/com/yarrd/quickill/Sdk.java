@@ -36,6 +36,45 @@ public final class Sdk {
     }
 
     /**
+     * 从 DvaPlugin 的插件 APK 里直接构造一个 DexClassLoader，找 Helper。
+     * 不走 ClassLoader.loadClass hook（那是全 App 高频路径，会拖死 App）。
+     * 插件加载后这类一定存在，找不到就静默放弃。
+     */
+    public static void tryTelecomFromPluginApk() {
+        if (CT_HOOKED) return;
+        try {
+            java.io.File dir = new java.io.File(
+                    "/data/user/0/com.smile.gifmaker/app_DvaPlugin/login_gateway_plugin");
+            if (!dir.isDirectory()) return;
+            java.io.File[] subs = dir.listFiles();
+            if (subs == null) return;
+            for (java.io.File sub : subs) {
+                java.io.File[] apks = sub.listFiles();
+                if (apks == null) continue;
+                for (java.io.File f : apks) {
+                    if (!f.getName().endsWith(".apk")) continue;
+                    try {
+                        dalvik.system.DexClassLoader dl = new dalvik.system.DexClassLoader(
+                                f.getAbsolutePath(),
+                                sub.getAbsolutePath(),
+                                null,
+                                Sdk.class.getClassLoader());
+                        Class<?> h = dl.loadClass("cn.com.chinatelecom.account.api.Helper");
+                        if (h != null) {
+                            Cap.w("[SDK] telecom Helper via " + f.getName());
+                            hookTelecomHelper(h);
+                            if (CT_HOOKED) return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Cap.w("[SDK] tryTelecomFromPluginApk: " + t);
+        }
+    }
+
+    /**
      * 电信 SDK（cn.com.chinatelecom.account）—— 全部逻辑在 libCtaApiLib.so，
      * Java 层只有 Helper 的 native 转发。hook 这些 native 方法的入参/返回值，
      * 就能拿到明文请求体和解密后的响应，不用逆 .so。
@@ -47,35 +86,15 @@ public final class Sdk {
      *   Helper.gscret(ctx, String)           -> 会话/设备标识
      */
     private static void hookTelecom(ClassLoader cl) {
-        final String HELPER = "cn.com.chinatelecom.account.api.Helper";
-        // 电信 SDK 在 DvaPlugin 插件里（login_gateway_plugin.apk），
-        // 是运行时独立加载的，主 classLoader 找不到。
-        // 所以这里 hook ClassLoader.loadClass，等它真的被加载时再挂 Helper。
+        // 不 hook ClassLoader.loadClass（全 App 高频路径，会拖死 App）。
+        // 先试主 loader，再直接从插件 APK 造 loader 找。
         try {
-            // 只 hook loadClass(String, boolean) 这个两参重载，
-            // 且用 afterHookedMethod + 目标名过滤，避免重入和拖慢所有类加载。
-            XposedBridge.hookAllMethods(ClassLoader.class, "loadClass", new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam p) {
-                    try {
-                        Object a0 = p.args != null && p.args.length > 0 ? p.args[0] : null;
-                        if (!(a0 instanceof String) || !HELPER.equals(a0)) return;
-                        Object r = p.getResult();
-                        if (r instanceof Class) hookTelecomHelper((Class<?>) r);
-                    } catch (Throwable ignored) {
-                    }
-                }
-            });
-            // 插件可能已经加载过，先主动试一次
-            try {
-                Class<?> h0 = Class.forName(HELPER, false, cl);
-                if (h0 != null) hookTelecomHelper(h0);
-            } catch (Throwable ignored) {
-            }
-            Cap.w("[SDK] telecom lazy-hook installed");
-        } catch (Throwable t) {
-            Cap.w("[SDK] telecom lazy-hook failed: " + t);
+            Class<?> h0 = XposedHelpers.findClass(
+                    "cn.com.chinatelecom.account.api.Helper", cl);
+            if (h0 != null) { hookTelecomHelper(h0); return; }
+        } catch (Throwable ignored) {
         }
+        tryTelecomFromPluginApk();
     }
 
     private static volatile boolean CT_HOOKED = false;
